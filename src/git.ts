@@ -33,6 +33,10 @@ export interface SpawnedProcess {
     stdout: { readFrom(offset: number): { text: string; lossy: boolean } }
     stderr: { readFrom(offset: number): { text: string; lossy: boolean } }
   }
+  /** Write to the child's stdin; requires `stdio.stdin: 'pipe'`. */
+  write?(data: string): void
+  /** Close the child's stdin. */
+  end?(): void
   terminate(): void
   waitForExit(): Promise<void>
 }
@@ -84,9 +88,15 @@ export async function runGit(
     gitCommand?: string
     maxBytes?: number
     acceptExitCodes?: readonly number[]
+    /** Run local repository hooks (default false: probes never execute repository code). */
+    hooks?: boolean
+    /** Data written to the child's stdin, then stdin is closed. */
+    stdin?: string
+    /** Extra environment variables layered over the Git isolation environment. */
+    env?: Record<string, string | undefined>
   },
 ): Promise<GitOutcome> {
-  const { cwd, args, signal, timeoutMs } = options
+  const { cwd, args, signal, timeoutMs, stdin } = options
   const gitCommand = options.gitCommand ?? 'git'
   const maxBytes = options.maxBytes ?? 256 * 1024
   const accepted = options.acceptExitCodes ?? [0]
@@ -101,14 +111,22 @@ export async function runGit(
   timer.unref?.()
   const combined = AbortSignal.any([signal, timeout.signal])
   try {
+    // Hooks run only for an explicit write on a repository the policy granted: a
+    // read probe must never execute repository code, while a commit must respect
+    // the project's own pre-commit/husky checks.
+    const hooksPath = options.hooks === true ? [] : ['-c', 'core.hooksPath=/dev/null']
     const child = runner.spawn({
-      argv: [executable, '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat', ...args],
+      argv: [executable, ...hooksPath, '-c', 'core.pager=cat', ...args],
       cwd,
-      env: GIT_ENV,
-      stdio: { stdin: 'ignore', stdout: { maxBytes }, stderr: { maxBytes } },
+      env: { ...GIT_ENV, ...options.env },
+      stdio: { stdin: stdin === undefined ? 'ignore' : 'pipe', stdout: { maxBytes }, stderr: { maxBytes } },
       graceMs: 2000,
       signal: combined,
     })
+    if (stdin !== undefined) {
+      child.write?.(stdin)
+      child.end?.()
+    }
     const outcome = await child.done
     const stdout = child.collected.stdout.readFrom(0)
     const stderr = child.collected.stderr.readFrom(0)

@@ -25,5 +25,7 @@ and paste as is:
   directory or worktree/submodule file) counts as a repository, and **only direct
   children** of a root are scanned.
 - `include` lists standalone repositories that live outside the roots.
+- `write` chooses which repositories accept explicit commands. Without it every
+  repository is read-only. See **Write access** in the [README](README.md#write-access).
 - The patch is applied live (HMR), without restarting the app.
 - Full field table: **Configuration** section of the [README](README.md#configuration).

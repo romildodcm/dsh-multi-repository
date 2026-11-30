@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -51,7 +51,9 @@ let isRepositoryUnit
 let mounted
 
 before(async () => {
-  base = await mkdtemp(join(tmpdir(), 'multi-repo-test-'))
+  // Canonical base: work rows are matched by canonical path, and /var is a symlink
+  // to /private/var on macOS.
+  base = await realpath(await mkdtemp(join(tmpdir(), 'multi-repo-test-')))
   workspace = join(base, 'workspace')
   await mkdir(workspace, { recursive: true })
 
@@ -132,19 +134,32 @@ describe('unit: git status parsing', () => {
 })
 
 describe('tools registered by the plugin', () => {
-  test('mounting the plugin registers both tools', async () => {
+  test('mounting the plugin registers all three tools', async () => {
     const context = createTestContext({ cwd: () => workspace })
     mounted = context
-    const fiber = context.ctx.plugin(plugin, { roots: [workspace], include: [] })
+    const fiber = context.ctx.plugin(plugin, {
+      roots: [workspace],
+      include: [],
+      // beta is the writable repository; alpha and linked stay read-only.
+      write: [{ path: join(workspace, 'beta'), verbs: ['status', 'commit'] }],
+    })
     await fiber
-    assert.deepEqual([...context.tools.keys()].sort(), ['multi_repo_inspect', 'multi_repo_status'])
+    assert.deepEqual([...context.tools.keys()].sort(), ['multi_repo_inspect', 'multi_repo_status', 'multi_repo_write'])
   })
 
   test('config defaults are validated by the schema', () => {
     const config = plugin.Config({})
     assert.deepEqual(config.roots, ['~/Documents/GitHub'])
     assert.equal(config.concurrency, 6)
+    // Deny by default: a fresh install grants no write at all.
+    assert.deepEqual(config.write, [])
     assert.throws(() => plugin.Config({ concurrency: 100 }))
+    assert.throws(() => plugin.Config({ write: [{ path: workspace, verbs: ['destroy'] }] }))
+  })
+
+  test('write rows default to the status verb and no push', () => {
+    const config = plugin.Config({ write: [{ path: workspace }] })
+    assert.deepEqual(config.write, [{ path: workspace, verbs: ['status'], canPush: false }])
   })
 })
 
@@ -224,6 +239,109 @@ describe('multi_repo_inspect', () => {
 
   test('rejects an argument the schema requires to be an integer', async () => {
     await assert.rejects(callTool(mounted.tools, 'multi_repo_inspect', { repository: 'beta', logCount: 'many' }), /logCount/)
+  })
+})
+
+describe('multi_repo_write', () => {
+  test('status reports reads and refuses a read-only repository', async () => {
+    const value = await callTool(mounted.tools, 'multi_repo_status', {})
+    const alpha = value.repositories.find((row) => row.name === 'alpha')
+    const beta = value.repositories.find((row) => row.name === 'beta')
+    assert.equal(alpha.access, 'read')
+    assert.deepEqual(alpha.verbs, [])
+    assert.equal(beta.access, 'write')
+    assert.deepEqual(beta.verbs, ['status', 'commit'])
+    assert.match(value.summary, /alpha \[clean\]: main \(read\)/)
+    assert.match(value.summary, /Access: 2 read-only, 1 writable/)
+
+    const rejected = await callTool(mounted.tools, 'multi_repo_write', { verb: 'status', repositories: ['alpha'] })
+    assert.equal(rejected.results[0].ok, false)
+    assert.match(rejected.results[0].error, /read-only/)
+  })
+
+  test('a granted status verb reports the repository state', async () => {
+    const value = await callTool(mounted.tools, 'multi_repo_write', { verb: 'status', repositories: ['beta'] })
+    assert.equal(value.results[0].ok, true)
+    assert.match(value.results[0].output, /main · 2 change\(s\)/)
+  })
+
+  test('refuses a verb the row did not grant', async () => {
+    // beta only received status and commit; push was never granted to it.
+    const value = await callTool(mounted.tools, 'multi_repo_write', { verb: 'push', repositories: ['beta'] })
+    assert.equal(value.results[0].ok, false)
+    assert.match(value.results[0].error, /read-only and does not accept "push"/)
+  })
+
+  test('commit requires a message and refuses a clean tree', async () => {
+    await assert.rejects(
+      callTool(mounted.tools, 'multi_repo_write', { verb: 'commit', repositories: ['beta'] }),
+      /requires a non-empty message/,
+    )
+    await createRepository(join(workspace, 'epsilon'))
+    const context = createTestContext({ cwd: () => workspace })
+    const fiber = context.ctx.plugin(plugin, { roots: [workspace], include: [], write: [{ path: workspace, verbs: ['commit'] }] })
+    await fiber
+    const value = await callTool(context.tools, 'multi_repo_write', { verb: 'commit', repositories: ['epsilon'], message: 'nothing' })
+    assert.equal(value.results[0].ok, false)
+    assert.match(value.results[0].error, /nothing to commit/)
+    await fiber.dispose()
+  })
+
+  test('commits staged and untracked changes, with hooks enabled', async () => {
+    await createRepository(join(workspace, 'zeta'))
+    const repo = join(workspace, 'zeta')
+    // A pre-commit hook proves hooks run for an explicit commit.
+    await writeFile(join(repo, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\necho ran >> .git/hook-ran\nexit 0\n', { mode: 0o755 })
+    await writeFile(join(repo, 'new.txt'), 'new\n')
+    const context = createTestContext({ cwd: () => workspace })
+    const fiber = context.ctx.plugin(plugin, { roots: [workspace], include: [], write: [{ path: repo, verbs: ['commit'] }] })
+    await fiber
+    const value = await callTool(context.tools, 'multi_repo_write', { verb: 'commit', repositories: ['zeta'], message: 'feat: agent commit' })
+    assert.equal(value.results[0].ok, true, value.results[0].error)
+    const log = await git(repo, 'log', '-1', '--format=%s %an')
+    assert.match(log, /feat: agent commit DeepSeek Harness/)
+    assert.match(await readFile(join(repo, '.git', 'hook-ran'), 'utf8'), /ran/)
+    await fiber.dispose()
+  })
+
+  test('push is refused unless the row also sets canPush', async () => {
+    const context = createTestContext({ cwd: () => workspace })
+    const fiber = context.ctx.plugin(plugin, { roots: [workspace], include: [], write: [{ path: workspace, verbs: ['push'] }] })
+    await fiber
+    const value = await callTool(context.tools, 'multi_repo_write', { verb: 'push', repositories: ['alpha'] })
+    assert.equal(value.results[0].ok, false)
+    assert.match(value.results[0].error, /canPush/)
+    await fiber.dispose()
+  })
+
+  test('push refuses a dirty tree so only the inspected commit is pushed', async () => {
+    const context = createTestContext({ cwd: () => workspace })
+    const fiber = context.ctx.plugin(plugin, { roots: [workspace], include: [], write: [{ path: workspace, verbs: ['push'], canPush: true }] })
+    await fiber
+    const value = await callTool(context.tools, 'multi_repo_write', { verb: 'push', repositories: ['beta'] })
+    assert.equal(value.results[0].ok, false)
+    assert.match(value.results[0].error, /not clean/)
+    await fiber.dispose()
+  })
+
+  test('push a clean branch to its upstream in a bare remote', async () => {
+    const remote = join(base, 'remotes', 'delta.git')
+    await mkdir(remote, { recursive: true })
+    await git(remote, 'init', '--bare', '--quiet', '-b', 'main')
+    const repo = join(workspace, 'delta')
+    await createRepository(repo)
+    await git(repo, 'remote', 'add', 'origin', remote)
+    await git(repo, 'push', '--quiet', '-u', 'origin', 'main')
+    await writeFile(join(repo, 'b.txt'), 'b\n')
+    await git(repo, 'add', '.')
+    await git(repo, 'commit', '--quiet', '-m', 'local ahead')
+    const context = createTestContext({ cwd: () => workspace })
+    const fiber = context.ctx.plugin(plugin, { roots: [workspace], include: [], write: [{ path: repo, verbs: ['push'], canPush: true }] })
+    await fiber
+    const value = await callTool(context.tools, 'multi_repo_write', { verb: 'push', repositories: ['delta'] })
+    assert.equal(value.results[0].ok, true, value.results[0].error)
+    assert.equal((await git(remote, 'rev-parse', 'main')).trim(), (await git(repo, 'rev-parse', 'HEAD')).trim())
+    await fiber.dispose()
   })
 })
 

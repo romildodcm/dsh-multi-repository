@@ -91,7 +91,8 @@ function spawnSpec(spec) {
   const child = spawn(spec.argv[0], spec.argv.slice(1), {
     cwd: spec.cwd,
     env: { ...process.env, ...Object.fromEntries(Object.entries(spec.env).filter(([, value]) => value !== undefined)) },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    // `pipe` mirrors the local provider: a write verb feeds `git commit -F -`.
+    stdio: [spec.stdio.stdin === 'pipe' ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   })
   child.stdout.on('data', (chunk) => stdout.push(chunk))
   child.stderr.on('data', (chunk) => stderr.push(chunk))
@@ -105,6 +106,12 @@ function spawnSpec(spec) {
   return {
     done,
     collected: { stdout, stderr },
+    write(data) {
+      child.stdin?.write(data)
+    },
+    end() {
+      child.stdin?.end()
+    },
     terminate() {
       child.kill('SIGTERM')
     },

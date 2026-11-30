@@ -2,67 +2,6 @@
 import { stat as stat2 } from "node:fs/promises";
 import { isAbsolute as isAbsolute2, join as join2 } from "node:path";
 
-// src/git.ts
-var GIT_ENV = {
-  GIT_DIR: void 0,
-  GIT_WORK_TREE: void 0,
-  GIT_COMMON_DIR: void 0,
-  GIT_INDEX_FILE: void 0,
-  GIT_OBJECT_DIRECTORY: void 0,
-  GIT_ALTERNATE_OBJECT_DIRECTORIES: void 0,
-  GIT_TERMINAL_PROMPT: "0",
-  GIT_OPTIONAL_LOCKS: "0",
-  GIT_PAGER: "cat",
-  GIT_LFS_SKIP_SMUDGE: "1",
-  GIT_NO_LAZY_FETCH: "1",
-  LC_ALL: "C",
-  LANGUAGE: "C"
-};
-async function runGit(runner, options) {
-  const { cwd, args, signal, timeoutMs } = options;
-  const gitCommand = options.gitCommand ?? "git";
-  const maxBytes = options.maxBytes ?? 256 * 1024;
-  const accepted = options.acceptExitCodes ?? [0];
-  if (signal.aborted) throw new Error("cancelled before starting git");
-  const executable = await runner.resolveExecutable(gitCommand, void 0, signal);
-  let timedOut = false;
-  const timeout = new AbortController();
-  const timer = setTimeout(() => {
-    timedOut = true;
-    timeout.abort(new Error("timeout"));
-  }, timeoutMs);
-  timer.unref?.();
-  const combined = AbortSignal.any([signal, timeout.signal]);
-  try {
-    const child = runner.spawn({
-      argv: [executable, "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", ...args],
-      cwd,
-      env: GIT_ENV,
-      stdio: { stdin: "ignore", stdout: { maxBytes }, stderr: { maxBytes } },
-      graceMs: 2e3,
-      signal: combined
-    });
-    const outcome = await child.done;
-    const stdout = child.collected.stdout.readFrom(0);
-    const stderr = child.collected.stderr.readFrom(0);
-    await child.waitForExit().catch(() => {
-    });
-    if (timedOut) throw new Error(`git ${args[0] ?? ""} timed out after ${timeoutMs} ms in ${JSON.stringify(cwd)}`);
-    if (signal.aborted) throw new Error("cancelled");
-    if (outcome.exitCode === null || !accepted.includes(outcome.exitCode)) {
-      const detail = stderr.text.trim().split("\n").slice(0, 3).join(" ");
-      throw new Error(diagnosticGit(args, outcome, detail));
-    }
-    return { exitCode: outcome.exitCode, signal: outcome.signal, stdout: stdout.text, stderr: stderr.text };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-function diagnosticGit(args, outcome, detail) {
-  const status = outcome.signal === null ? `exit ${String(outcome.exitCode)}` : `signal ${outcome.signal}`;
-  return `git ${args.slice(0, 2).join(" ")} failed (${status})${detail.length > 0 ? `: ${detail}` : ""}`;
-}
-
 // src/paths.ts
 import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
@@ -133,6 +72,95 @@ async function existsKind(path) {
   } catch {
     return void 0;
   }
+}
+
+// src/access.ts
+var writeVerbList = ["status", "commit", "push"];
+var DEFAULT_ACCESS = "read";
+function ruleFor(path, rules) {
+  const inside = rules.filter((rule) => isInside(rule.path, path));
+  if (inside.length === 0) return void 0;
+  return [...inside].sort((left, right) => right.path.length - left.path.length)[0];
+}
+function accessOf(entry, rules) {
+  const rule = ruleFor(entry.path, rules);
+  if (rule === void 0) return { mode: DEFAULT_ACCESS, verbs: [] };
+  const verbs = rule.verbs.map((verb) => {
+    if (!writeVerbList.includes(verb)) {
+      throw new Error(
+        `multi-repository: write verb ${JSON.stringify(verb)} for ${JSON.stringify(rule.path)} is not supported (supported: ${writeVerbList.join(", ")})`
+      );
+    }
+    return verb;
+  });
+  const unique = [...new Set(verbs)];
+  return { mode: unique.length === 0 ? "read" : "write", verbs: unique, grantedBy: rule.path };
+}
+
+// src/git.ts
+var GIT_ENV = {
+  GIT_DIR: void 0,
+  GIT_WORK_TREE: void 0,
+  GIT_COMMON_DIR: void 0,
+  GIT_INDEX_FILE: void 0,
+  GIT_OBJECT_DIRECTORY: void 0,
+  GIT_ALTERNATE_OBJECT_DIRECTORIES: void 0,
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_OPTIONAL_LOCKS: "0",
+  GIT_PAGER: "cat",
+  GIT_LFS_SKIP_SMUDGE: "1",
+  GIT_NO_LAZY_FETCH: "1",
+  LC_ALL: "C",
+  LANGUAGE: "C"
+};
+async function runGit(runner, options) {
+  const { cwd, args, signal, timeoutMs, stdin } = options;
+  const gitCommand = options.gitCommand ?? "git";
+  const maxBytes = options.maxBytes ?? 256 * 1024;
+  const accepted = options.acceptExitCodes ?? [0];
+  if (signal.aborted) throw new Error("cancelled before starting git");
+  const executable = await runner.resolveExecutable(gitCommand, void 0, signal);
+  let timedOut = false;
+  const timeout = new AbortController();
+  const timer = setTimeout(() => {
+    timedOut = true;
+    timeout.abort(new Error("timeout"));
+  }, timeoutMs);
+  timer.unref?.();
+  const combined = AbortSignal.any([signal, timeout.signal]);
+  try {
+    const hooksPath = options.hooks === true ? [] : ["-c", "core.hooksPath=/dev/null"];
+    const child = runner.spawn({
+      argv: [executable, ...hooksPath, "-c", "core.pager=cat", ...args],
+      cwd,
+      env: { ...GIT_ENV, ...options.env },
+      stdio: { stdin: stdin === void 0 ? "ignore" : "pipe", stdout: { maxBytes }, stderr: { maxBytes } },
+      graceMs: 2e3,
+      signal: combined
+    });
+    if (stdin !== void 0) {
+      child.write?.(stdin);
+      child.end?.();
+    }
+    const outcome = await child.done;
+    const stdout = child.collected.stdout.readFrom(0);
+    const stderr = child.collected.stderr.readFrom(0);
+    await child.waitForExit().catch(() => {
+    });
+    if (timedOut) throw new Error(`git ${args[0] ?? ""} timed out after ${timeoutMs} ms in ${JSON.stringify(cwd)}`);
+    if (signal.aborted) throw new Error("cancelled");
+    if (outcome.exitCode === null || !accepted.includes(outcome.exitCode)) {
+      const detail = stderr.text.trim().split("\n").slice(0, 3).join(" ");
+      throw new Error(diagnosticGit(args, outcome, detail));
+    }
+    return { exitCode: outcome.exitCode, signal: outcome.signal, stdout: stdout.text, stderr: stderr.text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function diagnosticGit(args, outcome, detail) {
+  const status = outcome.signal === null ? `exit ${String(outcome.exitCode)}` : `signal ${outcome.signal}`;
+  return `git ${args.slice(0, 2).join(" ")} failed (${status})${detail.length > 0 ? `: ${detail}` : ""}`;
 }
 
 // src/registry.ts
@@ -254,13 +282,18 @@ var RepositoryRegistry = class {
         if (holder !== void 0) continue;
         if (this.rootOf(path) === void 0 && !explicit && !isInside(candidate, path)) continue;
         owners.set(path, owner.path);
-        entries.set(path, {
+        const entry = {
           path,
           name: displayName(path),
           kind: "git",
           root: owner.path,
-          explicit
-        });
+          explicit,
+          access: accessOf(
+            { path, name: displayName(path), kind: "git", root: owner.path, explicit },
+            this.config.write ?? []
+          )
+        };
+        entries.set(path, entry);
       }
     }
     this.entries = Object.freeze(

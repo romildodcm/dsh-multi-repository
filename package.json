@@ -1,7 +1,7 @@
 {
   "name": "@lattes/dsh-plugin-multi-repository",
-  "version": "0.1.0",
-  "description": "Multi-repository workspace plugin for DeepSeek Harness: one tool that shows an AI agent every Git repository in a folder — branch, ahead/behind, dirty files and recent commits — without opening each repo.",
+  "version": "0.2.0",
+  "description": "Multi-repository workspace plugin for DeepSeek Harness: one tool that shows an AI agent every Git repository in a folder — branch, ahead/behind, dirty files, recent commits — plus explicit, allow-listed commit and push per repository.",
   "private": true,
   "license": "MIT",
   "type": "module",

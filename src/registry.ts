@@ -6,7 +6,8 @@
  * It answers two questions for the rest of the plugin:
  *
  * - which repositories belong to this workspace (explicit entries first, then the
- *   repository units found directly below each configured root), and
+ *   repository units found directly below each configured root) and what access
+ *   policy each one carries (see `access.ts`), and
  * - what is their current Git situation (branch, tracking, ahead/behind, dirty
  *   counts, recent commits), computed with bounded concurrent `git` calls.
  *
@@ -15,6 +16,8 @@
 
 import { stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
+import type { AccessRule, RepositoryAccess } from './access.js'
+import { accessOf } from './access.js'
 import type { CommandRunner } from './git.js'
 import { runGit } from './git.js'
 import {
@@ -40,6 +43,8 @@ export interface RepositoryEntry {
   readonly root: string
   /** Whether the entry was named explicitly in the plugin configuration. */
   readonly explicit: boolean
+  /** Access the plugin configuration grants on this repository. */
+  readonly access: RepositoryAccess
 }
 
 /** Git state of one repository unit. */
@@ -88,6 +93,8 @@ export interface RepositoryRegistryConfig {
   readonly concurrency: number
   /** Deadline for one Git command. */
   readonly gitTimeoutMs: number
+  /** Per-repository write grants; empty (or absent) makes every repository read-only. */
+  readonly write?: readonly AccessRule[]
 }
 
 /** Dependencies the registry needs from its composing host. */
@@ -247,13 +254,20 @@ export class RepositoryRegistry {
         // lives elsewhere.
         if (this.rootOf(path) === undefined && !explicit && !isInside(candidate, path)) continue
         owners.set(path, owner.path)
-        entries.set(path, {
+        // The policy is resolved once, here: a repository that is not granted keeps
+        // the default read-only access.
+        const entry: RepositoryEntry = {
           path,
           name: displayName(path),
           kind: 'git',
           root: owner.path,
           explicit,
-        })
+          access: accessOf(
+            { path, name: displayName(path), kind: 'git', root: owner.path, explicit } as RepositoryEntry,
+            this.config.write ?? [],
+          ),
+        }
+        entries.set(path, entry)
       }
     }
     this.entries = Object.freeze(

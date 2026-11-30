@@ -1,0 +1,33 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": "..",
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "noImplicitAny": true,
+    "paths": {
+      "@deepseek-ai/cordis": [
+        "/Users/lattes/Documents/GitHub/multi-repository/typings/dsh-runtime/deepseek-ai__cordis/index.ts"
+      ],
+      "@deepseek-ai/cordis/src/*": [
+        "/Users/lattes/Documents/GitHub/multi-repository/typings/dsh-runtime/deepseek-ai__cordis/*"
+      ],
+      "@deepseek-ai/dsh-tools": [
+        "/Users/lattes/Documents/GitHub/multi-repository/typings/dsh-runtime/deepseek-ai__dsh-tools/index.ts"
+      ],
+      "@deepseek-ai/dsh-tools/src/*": [
+        "/Users/lattes/Documents/GitHub/multi-repository/typings/dsh-runtime/deepseek-ai__dsh-tools/*"
+      ],
+      "@deepseek-ai/schemastery": [
+        "/Users/lattes/Documents/GitHub/multi-repository/typings/dsh-runtime/deepseek-ai__schemastery/index.ts"
+      ],
+      "@deepseek-ai/schemastery/src/*": [
+        "/Users/lattes/Documents/GitHub/multi-repository/typings/dsh-runtime/deepseek-ai__schemastery/*"
+      ]
+    }
+  },
+  "include": [
+    "../src/**/*.ts"
+  ]
+}

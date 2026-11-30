@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build / tool output that is regenerated locally
+dist/
+typings/dsh-runtime/
+*.tsbuildinfo
+
+# Desktop-only harness deps used by the smoke test
+.dsh-deps/
+
+# macOS
+.DS_Store

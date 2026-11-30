@@ -1,0 +1,7 @@
+# The `multi-repository` bundle patch: one insert that mounts the plugin.
+# The profile's own cordis.patch.yml addresses the `multi-repository` row by id
+# to supply the roots of the workspace; a patch replaces the whole `config`, so
+# return every field you want to change (defaults: see src/index.ts Config).
+- insert:
+    - id: multi-repository
+      name: '@lattes/dsh-plugin-multi-repository'

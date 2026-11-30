@@ -1,0 +1,7 @@
+packages:
+  - .
+
+# esbuild ships a platform binary that needs its postinstall script; the plugin
+# only uses it at build time on this machine.
+onlyBuiltDependencies:
+  - esbuild

@@ -1,0 +1,89 @@
+{
+  "name": "@lattes/dsh-plugin-multi-repository",
+  "version": "0.1.0",
+  "description": "Multi-repository workspace plugin for DeepSeek Harness: one tool that shows an AI agent every Git repository in a folder — branch, ahead/behind, dirty files and recent commits — without opening each repo.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24",
+    "dsh": ">=0.2.1-rc.5 <0.3.0-0"
+  },
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "verify:composition": "node scripts/verify-composition.mjs",
+    "smoke": "node .dsh-deps/smoke.mjs",
+    "check": "node scripts/build.mjs && tsc --noEmit && node --test --test-concurrency=1 test/*.test.mjs",
+    "typecheck:runtime": "node scripts/typecheck-runtime.mjs",
+    "check:runtime": "node scripts/typecheck-runtime.mjs && node --test --test-concurrency=1 test/*.test.mjs",
+    "pack": "node scripts/pack.mjs"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "~4.0.5",
+    "@deepseek-ai/dsh-tools": "0.2.1-rc.5",
+    "@deepseek-ai/schemastery": "~3.18.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/romildodcm/dsh-multi-repository.git"
+  },
+  "homepage": "https://github.com/romildodcm/dsh-multi-repository#readme",
+  "bugs": {
+    "url": "https://github.com/romildodcm/dsh-multi-repository/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "deepseek",
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "cordis",
+    "cordis-plugin",
+    "ai-agent",
+    "ai-coding-agent",
+    "coding-agent",
+    "agent-tools",
+    "llm",
+    "llm-tools",
+    "git",
+    "git-status",
+    "git-worktree",
+    "monorepo",
+    "multi-repo",
+    "multi-repository",
+    "repository-management",
+    "repo-status",
+    "workspace",
+    "developer-tools"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

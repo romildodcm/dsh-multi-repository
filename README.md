@@ -40,9 +40,9 @@ machine.
 2. Paste `github:romildodcm/dsh-multi-repository` and confirm.
 3. Enable the **Multi-repository** bundle under **Installed**.
 
-> This path works once the repository exists: `gh repo view romildodcm/dsh-multi-repository`
-> currently answers *Could not resolve to a Repository*. Until then, use the developer
-> install below.
+> Verified on 2026-11-30 against the published repository: a fresh `git clone` of
+> `romildodcm/dsh-multi-repository` already contains `lib/index.js`, `cordis.patch.yml`
+> and `package.json`, so a `github:` install needs no build step.
 
 Without configuration the plugin scans `~/Documents/GitHub`. For another path, see
 [Configuration](#configuration) and [EXEMPLO-config.md](EXEMPLO-config.md).
